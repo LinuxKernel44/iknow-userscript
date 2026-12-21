@@ -113,13 +113,26 @@ console.log('annual page');
   });
 }
 
-console.log('torrent page (synthetic fixture)');
+console.log('torrent page');
 {
-  const r = run('torrent-synthetic.html', 'https://iknowwhatyoudownload.com/en/torrent/abc/x');
-  ok(r.d.querySelector('.ikx-block-tools'), 'tools block after heading');
-  const mag = [...r.d.querySelectorAll('.ikx-block-tools a')].find((a) => a.textContent === 'Magnet');
-  mag.dispatchEvent(new r.w.MouseEvent('click', { bubbles: true, cancelable: true }));
-  setTimeout(() => ok(r.clip[0] && r.clip[0].startsWith('magnet:?xt=urn:btih:0123'), 'magnet copied from DOM'), 10);
-  ok(r.d.querySelectorAll('.ikx-toolbar').length === 1, 'generic table toolbar');
+  const r = run('torrent.html', 'https://iknowwhatyoudownload.com/en/torrent/7f15e431189c2647da757679fb49964aed3509bdc9787fd36a3e988fa6f044ede36a8ad33faf19b15a3874b1bf42092c/hi_res');
+  ok(r.d.querySelectorAll('#title ~ .ikx-tools a').length === 4, 'copy + 3 search buttons after title');
+  ok(!r.d.querySelector('.ikx-btn[title*="agnet"], .ikx-btn[title*="Real-Debrid"]'), 'no magnet / Real-Debrid buttons');
+  const th = r.d.querySelectorAll('table.torrentFiles thead th');
+  ok(th.length === 2, 'header row created for files table');
+  th[1].click(); th[1].click();
+  const first = r.d.querySelectorAll('table.torrentFiles tbody tr');
+  ok(first[0].cells.length === 1, 'disclaimer row stays on top after sorting');
+  ok(first[1].cells[1].textContent === '206.41MB' && first[first.length - 1].cells[1].textContent === '0B', 'files sorted by size desc');
+  const q = r.d.querySelector('.ikx-toolbar input[type=search]'); q.value = 'blakey'; q.dispatchEvent(new r.w.Event('input'));
+  ok(r.d.querySelector('.ikx-count').textContent.startsWith('Showing 1 of 4'), 'filter counts only file rows: ' + r.d.querySelector('.ikx-count').textContent);
+  shadow(r.d).querySelector('[data-export=json]').click();
+  r.downloads[0].text().then((t) => {
+    const j = JSON.parse(t);
+    ok(j.count === 4 && j.meta.category === 'Music' && j.meta.size === '19.42GB', 'torrent meta parsed');
+    ok(j.meta.torrent_id.startsWith('7f15e431') && j.meta.countries.length === 2 && j.meta.countries[0].code === 'RU' && j.meta.countries[0].peers === 52, 'country stats parsed');
+    ok(j.rows.find((x) => x.name.startsWith('041')).name.includes('Art Blakey & The Jazz'), 'entities decoded in file names');
+    ok(j.rows[0].extension === 'flac', 'extension derived');
+  });
 }
 setTimeout(() => { console.log(failures ? `\n${failures} FAILED` : '\nall passed'); process.exit(failures ? 1 : 0); }, 200);

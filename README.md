@@ -15,23 +15,18 @@ Open the raw file with a userscript manager installed and confirm the install. U
 - **Daily and annual statistics**: text filter plus export of the top lists and IMDb posters.
 - **Export**: CSV, JSON, or copy as Markdown/TSV from the floating **iK+** panel. CSV/JSON add ISO 8601 columns; CSV cells are protected against spreadsheet formula injection.
 - **Local lookup history**: every looked-up IP is stored in your userscript manager's storage, with no size limit. Torrents that appeared since your previous visit session are highlighted **NEW**. Export or delete entries any time.
-- **Per-torrent buttons**: copy magnet, Real-Debrid, and IMDb/TMDB/Google searches using a cleaned-up title (release tags such as `1080p.WEB-DL.x265` are stripped).
+- **Torrent detail page**: sortable and filterable file list with total size, plus export of the files (CSV/JSON/Markdown/TSV). The JSON also carries the title, category, size and the per-country peer distribution.
+- **Per-torrent buttons**: copy title and IMDb/TMDB/Google searches using a cleaned-up title (release tags such as `1080p.WEB-DL.x265` are stripped).
 - **Cleanup**: hides empty ad slots, Twitter embeds and common popup/cookie-banner markup (it complements uBlock Origin rather than replacing it).
 
-### About magnets
+### Why there is no magnet or Real-Debrid button
 
-The site's torrent links use an internal 96-character ID, not a BitTorrent infohash, so a magnet cannot be built from the list pages.
-The **Magnet** and **RD** buttons fetch the torrent's detail page in the background and look for a magnet link or a labeled infohash there.
-If the page has none, the script says so instead of guessing.
-
-### Real-Debrid
-
-- Without a token: the magnet is copied and `real-debrid.com/torrents` opens so you can paste it.
-- With a token (panel, Settings): the magnet is added through the official API and all files are selected. The token stays in local storage and is only sent to `api.real-debrid.com`.
+The site identifies torrents with an internal 96-character ID. It is not a BitTorrent infohash, and the torrent pages contain no magnet link and no real infohash.
+A magnet therefore cannot be built from this site, so the script does not pretend otherwise.
 
 ## Privacy
 
-No analytics and no third-party servers, apart from Real-Debrid (only if you set a token) and the search sites you click.
+No analytics and no third-party servers, apart from the search sites you click.
 History never leaves your browser.
 
 ## Caveats
@@ -46,7 +41,7 @@ node test/run.cjs /path/to/that/directory
 ./scripts/build-greasyfork.sh   # writes dist/ without @updateURL/@downloadURL
 ```
 
-`test/fixtures/` holds trimmed copies of the real pages; `torrent-synthetic.html` is invented and only smoke-tests the generic torrent-page code path.
+`test/fixtures/` holds trimmed copies of the real pages. The `/en/peers/` page (IP list of a torrent) has not been inspected, so it only gets a generic sortable/filterable table.
 
 ## License
 

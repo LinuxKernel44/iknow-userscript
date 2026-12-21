@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         iKnow+ for I Know What You Download
 // @namespace    https://github.com/LinuxKernel44/iknow-userscript
-// @version      1.0.0
-// @description  Quality-of-life add-on for iknowwhatyoudownload.com: sortable and filterable tables, CSV/JSON/clipboard export, local lookup history with "new since last visit" highlighting, quick search and Real-Debrid links, and ad cleanup. Works on desktop and mobile (Violentmonkey, Tampermonkey, Greasemonkey).
+// @version      1.1.0
+// @description  Quality-of-life add-on for iknowwhatyoudownload.com: sortable and filterable tables, CSV/JSON/clipboard export, local lookup history with "new since last visit" highlighting, quick search links, and ad cleanup. Works on desktop and mobile (Violentmonkey, Tampermonkey, Greasemonkey).
 // @author       LinuxKernel44
 // @license      MIT
 // @homepageURL  https://github.com/LinuxKernel44/iknow-userscript
@@ -18,10 +18,7 @@
 // @grant        GM_listValues
 // @grant        GM_addStyle
 // @grant        GM_setClipboard
-// @grant        GM_openInTab
 // @grant        GM_registerMenuCommand
-// @grant        GM_xmlhttpRequest
-// @connect      api.real-debrid.com
 // ==/UserScript==
 
 (function () {
@@ -30,7 +27,7 @@
   /* ======================================================================
    * Constants and settings
    * ==================================================================== */
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const LOG = '[iKnow+]';
   const SESSION_GAP_MS = 30 * 60 * 1000;
 
@@ -38,13 +35,11 @@
     hideAds: true,
     historyEnabled: true,
     showRowTools: true,
-    btnMagnet: true,
-    btnRD: true,
+    btnCopy: true,
     btnIMDb: true,
     btnTMDB: true,
     btnGoogle: true,
     exportVisibleOnly: false,
-    rdToken: '',
     debug: false,
   };
 
@@ -134,6 +129,7 @@
     if (/\/stat\/(?:[A-Za-z]{2}\/)?daily/.test(p)) return 'daily';
     if (/\/stat\/(?:[A-Za-z]{2}\/)?annual/.test(p)) return 'annual';
     if (/\/torrent\//.test(p)) return 'torrent';
+    if (/\/peers\/?$/.test(p)) return 'peers';
     if (/\/link\/?$/.test(p)) return 'link';
     return 'other';
   }
@@ -287,8 +283,7 @@
     ['hideAds', 'Hide ads, popups and empty ad slots'],
     ['historyEnabled', 'Keep a local lookup history (this browser only)'],
     ['showRowTools', 'Show action buttons next to each torrent'],
-    ['btnMagnet', 'Button: copy magnet'],
-    ['btnRD', 'Button: Real-Debrid'],
+    ['btnCopy', 'Button: copy title'],
     ['btnIMDb', 'Button: search IMDb'],
     ['btnTMDB', 'Button: search TMDB'],
     ['btnGoogle', 'Button: search Google'],
@@ -407,14 +402,6 @@
         });
         sets.append(h('label', { class: 'opt' }, cb, label));
       });
-      const tok = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Real-Debrid API token (optional)', 'aria-label': 'Real-Debrid API token' });
-      tok.value = settings.rdToken || '';
-      sets.append(h('div', { class: 'hint', text: 'Real-Debrid: without a token the button copies the magnet and opens real-debrid.com/torrents. With a token it adds the magnet directly through the official API.' }),
-        tok,
-        h('div', { class: 'row' },
-          h('button', { class: 'b', text: 'Save token', onclick: () => { settings.rdToken = tok.value.trim(); saveSettings(); toast(settings.rdToken ? 'Token saved locally.' : 'Token cleared.'); } }),
-          h('button', { class: 'b danger', text: 'Clear token', onclick: () => { tok.value = ''; settings.rdToken = ''; saveSettings(); toast('Token cleared.'); } })),
-        h('div', { class: 'hint', text: 'The token stays in local storage and is only ever sent to api.real-debrid.com.' }));
       body.append(sets);
 
       body.append(h('details', null, h('summary', { text: 'About' }),
@@ -479,109 +466,18 @@
   };
 
   /* ======================================================================
-   * Magnet resolution and Real-Debrid
-   * ==================================================================== */
-  const magnetCache = new Map();
-
-  function extractMagnet(doc, fallbackTitle) {
-    let a = doc.querySelector('a[href^="magnet:"]');
-    if (a) return a.getAttribute('href');
-    a = doc.querySelector('[data-clipboard-text^="magnet:"]');
-    if (a) return a.getAttribute('data-clipboard-text');
-    const field = doc.querySelector('input[value^="magnet:"], textarea');
-    if (field && /^magnet:/i.test((field.value || field.textContent || '').trim())) return (field.value || field.textContent).trim();
-    const text = doc.body ? doc.body.textContent : '';
-    const m = /(?:info\s*-?\s*hash|btih)\D{0,40}?\b([0-9a-f]{40})\b/i.exec(text);
-    if (m) return `magnet:?xt=urn:btih:${m[1].toLowerCase()}&dn=${encodeURIComponent(fallbackTitle || '')}`;
-    return null;
-  }
-
-  async function resolveMagnet(pageUrl, title) {
-    if (magnetCache.has(pageUrl)) return magnetCache.get(pageUrl);
-    const res = await fetch(pageUrl, { credentials: 'same-origin' });
-    if (res.status === 403 || res.status === 503 || res.headers.get('cf-mitigated')) {
-      throw new Error('Cloudflare blocked the background request. Open the torrent page once, then retry.');
-    }
-    if (!res.ok) throw new Error('Torrent page returned HTTP ' + res.status);
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    const magnet = extractMagnet(doc, title);
-    if (!magnet) throw new Error('No magnet link or infohash found on the torrent page.');
-    magnetCache.set(pageUrl, magnet);
-    return magnet;
-  }
-
-  function rdRequest(method, path, form, token) {
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method, url: 'https://api.real-debrid.com/rest/1.0' + path, timeout: 20000,
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/x-www-form-urlencoded' },
-        data: form ? new URLSearchParams(form).toString() : undefined,
-        onload: (r) => {
-          if (r.status >= 200 && r.status < 300) { let j = null; try { j = JSON.parse(r.responseText); } catch (e) { /* empty body */ } resolve(j); }
-          else reject(Object.assign(new Error('Real-Debrid HTTP ' + r.status), { status: r.status }));
-        },
-        onerror: () => reject(new Error('Network error talking to Real-Debrid.')),
-        ontimeout: () => reject(new Error('Real-Debrid request timed out.')),
-      });
-    });
-  }
-
-  async function sendToRealDebrid(magnet) {
-    const token = (settings.rdToken || '').trim();
-    await copyText(magnet);
-    if (!token) {
-      UI.toast('Magnet copied. Paste it into Real-Debrid.');
-      try { GM_openInTab('https://real-debrid.com/torrents', { active: true }); } catch (e) { window.open('https://real-debrid.com/torrents', '_blank', 'noopener'); }
-      return;
-    }
-    try {
-      const added = await rdRequest('POST', '/torrents/addMagnet', { magnet }, token);
-      const id = added && added.id;
-      if (!id) throw new Error('Real-Debrid did not return a torrent id.');
-      for (let i = 0; i < 12; i++) {
-        const info = await rdRequest('GET', '/torrents/info/' + id, null, token);
-        if (info && info.status === 'waiting_files_selection') {
-          await rdRequest('POST', '/torrents/selectFiles/' + id, { files: 'all' }, token);
-          UI.toast('Added to Real-Debrid (all files selected).');
-          return;
-        }
-        if (info && /^(error|virus|dead|magnet_error)$/.test(info.status)) throw new Error('Real-Debrid status: ' + info.status);
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      UI.toast('Added to Real-Debrid. Select the files on real-debrid.com/torrents.', 5000);
-    } catch (e) {
-      if (e.status === 401 || e.status === 403) UI.toast('Real-Debrid rejected the token. Check it in iKnow+ settings.', 5000);
-      else UI.toast(e.message || 'Real-Debrid request failed.', 5000);
-    }
-  }
-
-  /* ======================================================================
    * Per-item action buttons
    * ==================================================================== */
-  function toolButtons({ title, pageUrl, searchOnly }) {
+  function toolButtons({ title }) {
     const wrap = h('span', { class: 'ikx-tools' });
     const { query } = cleanTitle(title);
-
-    const action = (label, hint, fn) => h('a', {
-      class: 'ikx-btn', role: 'button', tabindex: '0', title: hint, text: label,
-      onclick: async (ev) => {
-        ev.preventDefault(); ev.stopPropagation();
-        const btn = ev.currentTarget;
-        if (btn.getAttribute('aria-busy') === 'true') return;
-        btn.setAttribute('aria-busy', 'true');
-        try { await fn(); } catch (e) { UI.toast(e.message || 'Something went wrong.', 5000); }
-        finally { btn.removeAttribute('aria-busy'); }
-      },
-      onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') ev.currentTarget.click(); },
-    });
     const link = (label, url) => h('a', { class: 'ikx-btn', href: url, target: '_blank', rel: 'noopener noreferrer nofollow', title: 'Search "' + query + '" on ' + label, text: label });
-
-    if (!searchOnly && pageUrl) {
-      if (settings.btnMagnet) wrap.append(action('Magnet', 'Copy the magnet link', async () => {
-        const m = await resolveMagnet(pageUrl, title);
-        UI.toast((await copyText(m)) ? 'Magnet copied.' : 'Clipboard access failed.');
+    if (settings.btnCopy) {
+      wrap.append(h('a', {
+        class: 'ikx-btn', role: 'button', tabindex: '0', title: 'Copy the title', text: 'Copy',
+        onclick: async (ev) => { ev.preventDefault(); ev.stopPropagation(); UI.toast((await copyText(title)) ? 'Title copied.' : 'Clipboard access failed.'); },
+        onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') ev.currentTarget.click(); },
       }));
-      if (settings.btnRD) wrap.append(action('RD', 'Send to Real-Debrid', async () => sendToRealDebrid(await resolveMagnet(pageUrl, title))));
     }
     if (settings.btnIMDb) wrap.append(link('IMDb', searchUrls.IMDb(query)));
     if (settings.btnTMDB) wrap.append(link('TMDB', searchUrls.TMDB(query)));
@@ -612,7 +508,7 @@
     opts = opts || {};
     const tbody = table.tBodies[0];
     if (!tbody) return null;
-    const rows = Array.from(tbody.rows);
+    const rows = Array.from(tbody.rows).filter((tr) => !opts.skipRow || !opts.skipRow(tr));
     const original = rows.slice();
     const heads = table.tHead && table.tHead.rows[0] ? Array.from(table.tHead.rows[0].cells) : [];
     const types = heads.map((_, i) => detectType(rows, i));
@@ -774,7 +670,7 @@
     if (settings.showRowTools) {
       items.forEach((it) => {
         if (!it.a) return;
-        it.a.parentNode.append(toolButtons({ title: it.title, pageUrl: torrentPageUrl(it.a.getAttribute('href')) }));
+        it.a.parentNode.append(toolButtons({ title: it.title }));
       });
     }
 
@@ -815,7 +711,7 @@
         const row = { section, title, torrent_id: idFromHref(href), torrent_url: torrentPageUrl(href), imdb_id: '', imdb_url: '', year: '', torrent_count: '' };
         rows.push(row);
         filterTargets.push({ el: li, text: title + ' ' + section, row });
-        if (settings.showRowTools) a.parentNode.append(toolButtons({ title, pageUrl: torrentPageUrl(href) }));
+        if (settings.showRowTools) a.parentNode.append(toolButtons({ title }));
       });
     });
 
@@ -838,7 +734,7 @@
       const col = node.closest('[class*="col-"]') || node;
       filterTargets.push({ el: col, text: title + ' ' + section, row });
       const cap = node.querySelector('figcaption');
-      if (cap && settings.showRowTools) cap.append(h('div', null, toolButtons({ title, searchOnly: true })));
+      if (cap && settings.showRowTools) cap.append(h('div', null, toolButtons({ title })));
     });
     return { rows, trs, filterTargets, pageTitle: pageTitle.replace(/\s+/g, ' ').trim() };
   }
@@ -876,47 +772,67 @@
     });
   }
 
+  /** Generic enhancement for a plain table page (used for /peers/, whose markup has not been inspected). */
+  function handleGenericTable(name) {
+    const table = $$('.container table').sort((a, b) => b.rows.length - a.rows.length)[0];
+    if (!table || !table.tBodies[0] || !table.tBodies[0].rows.length) return;
+    const enh = enhanceTable(table, {});
+    if (!enh) return;
+    enh.table.parentNode.parentNode.insertBefore(buildTableToolbar(enh, {}), enh.table.parentNode);
+    const heads = table.tHead && table.tHead.rows[0] ? Array.from(table.tHead.rows[0].cells).map((c) => c.textContent.trim()) : [];
+    const colCount = Math.max(...enh.rows.map((r) => r.cells.length));
+    const columns = Array.from({ length: colCount }, (_, i) => ({ key: 'c' + i, label: heads[i] || 'Column ' + (i + 1) }));
+    UI.setDataset({
+      name, meta: { title: document.title }, columns,
+      rows: enh.rows.map((tr) => { const o = { _tr: tr }; columns.forEach((c, i) => { o[c.key] = tr.cells[i] ? tr.cells[i].textContent.replace(/\s+/g, ' ').trim() : ''; }); return o; }),
+    });
+  }
+
   function handleTorrent() {
-    // The torrent detail page was not available when this script was written, so everything here is generic and tolerant.
-    const container = $('.container') || document.body;
-    const heading = $('.container h1, .container h2, .container h3') || $('h1, h2, h3');
-    const title = (heading ? heading.textContent : document.title).replace(/\s+/g, ' ').trim();
-    const magnet = extractMagnet(document, title);
-    dbg('torrent page', { title, magnet });
+    const infoRows = $$('.panel-info table tr').filter((tr) => tr.cells.length === 2 && tr.closest('.panel-info').querySelector('.panel-heading')
+      && /torrent info/i.test(tr.closest('.panel-info').querySelector('.panel-heading').textContent));
+    const info = {};
+    infoRows.forEach((tr) => { info[tr.cells[0].textContent.trim().toLowerCase()] = tr.cells[1].textContent.replace(/\s+/g, ' ').trim(); });
+    const titleEl = $('#title');
+    const title = (titleEl ? titleEl.textContent : (info.title || document.title)).replace(/\s+/g, ' ').trim();
+    const id = idFromHref(location.pathname);
+    dbg('torrent page', { title, id, info });
 
-    if (settings.showRowTools && heading) {
-      const tools = toolButtons({ title, pageUrl: '' });
-      if (magnet) {
-        tools.prepend(
-          h('a', { class: 'ikx-btn', role: 'button', tabindex: '0', text: 'Magnet', title: 'Copy the magnet link', onclick: async (e) => { e.preventDefault(); UI.toast((await copyText(magnet)) ? 'Magnet copied.' : 'Clipboard access failed.'); } }),
-          h('a', { class: 'ikx-btn', role: 'button', tabindex: '0', text: 'RD', title: 'Send to Real-Debrid', onclick: (e) => { e.preventDefault(); sendToRealDebrid(magnet); } }));
+    if (settings.showRowTools && titleEl) titleEl.after(toolButtons({ title }));
+
+    // Country distribution (meta only).
+    const countries = [];
+    $$('a[href*="/peers/?id="][href*="country="]').forEach((a) => {
+      const m = /^(.*?)\s*\(([A-Z]{2})\)$/.exec(a.textContent.trim());
+      const cnt = parseInt(a.closest('tr').cells[1].textContent.replace(/[^\d]/g, ''), 10);
+      countries.push({ country: m ? m[1] : a.textContent.trim(), code: m ? m[2] : '', peers: Number.isFinite(cnt) ? cnt : null });
+    });
+
+    // Files list: add a header row so the columns become sortable, skip the disclaimer row.
+    const table = $('table.torrentFiles');
+    let rows = [];
+    let columns = [{ key: 'name', label: 'File' }, { key: 'size', label: 'Size' }, { key: 'size_bytes', label: 'Size (bytes)' }, { key: 'extension', label: 'Extension' }];
+    if (table && table.tBodies[0]) {
+      if (!table.tHead) {
+        const head = table.createTHead().insertRow();
+        head.append(h('th', { text: 'File' }), h('th', { text: 'Size' }));
       }
-      const block = h('div', { class: 'ikx-block-tools' }, tools);
-      heading.after(block);
-    }
-
-    // Generic table enhancement (peer list with IPs/countries, if the page has one).
-    const table = $$('table', container).sort((a, b) => b.rows.length - a.rows.length)[0];
-    if (table && table.tBodies[0] && table.tBodies[0].rows.length) {
-      const enh = enhanceTable(table, {});
+      const enh = enhanceTable(table, { skipRow: (tr) => tr.cells.length < 2 });
       if (enh) {
-        const bar = buildTableToolbar(enh, {});
-        enh.table.parentNode.parentNode.insertBefore(bar, enh.table.parentNode);
-        const heads = table.tHead && table.tHead.rows[0] ? Array.from(table.tHead.rows[0].cells).map((c) => c.textContent.trim()) : [];
-        const colCount = Math.max(...enh.rows.map((r) => r.cells.length));
-        const columns = Array.from({ length: colCount }, (_, i) => ({ key: 'c' + i, label: heads[i] || 'Column ' + (i + 1) }));
-        UI.setDataset({
-          name: 'torrent-' + (idFromHref(location.pathname) || slugify(title)).slice(0, 16),
-          meta: { title, magnet: magnet || '' }, columns,
-          rows: enh.rows.map((tr) => { const o = { _tr: tr }; columns.forEach((c, i) => { o[c.key] = tr.cells[i] ? tr.cells[i].textContent.replace(/\s+/g, ' ').trim() : ''; }); return o; }),
+        enh.table.parentNode.parentNode.insertBefore(buildTableToolbar(enh, {}), enh.table.parentNode);
+        rows = enh.rows.map((tr) => {
+          const name = (tr.cells[0].getAttribute('title') || tr.cells[0].textContent).trim();
+          const size = tr.cells[1].textContent.trim();
+          const bytes = parseSize(size);
+          const dot = name.lastIndexOf('.');
+          return { name, size, size_bytes: Number.isFinite(bytes) ? bytes : '', extension: dot > 0 ? name.slice(dot + 1).toLowerCase() : '', _tr: tr };
         });
-        return;
       }
     }
     UI.setDataset({
-      name: 'torrent-' + (idFromHref(location.pathname) || slugify(title)).slice(0, 16),
-      meta: { title }, columns: [{ key: 'title', label: 'Title' }, { key: 'magnet', label: 'Magnet' }, { key: 'url', label: 'Page URL' }],
-      rows: [{ title, magnet: magnet || '', url: location.href.split('?')[0] }],
+      name: 'torrent-' + (id ? id.slice(0, 12) : slugify(title)),
+      meta: { title, category: info.category || '', size: info.size || '', torrent_id: id, torrent_url: location.href.split('?')[0], countries },
+      columns, rows,
     });
   }
 
@@ -947,6 +863,7 @@
       if (type === 'peer') handlePeer();
       else if (type === 'daily' || type === 'annual') handleStats();
       else if (type === 'torrent') handleTorrent();
+      else if (type === 'peers') handleGenericTable('peers-' + (new URLSearchParams(location.search).get('country') || 'all'));
     } catch (e) {
       console.error(LOG, 'page enhancement failed', e);
     }
