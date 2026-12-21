@@ -82,6 +82,15 @@ console.log('peer page');
   ok(!s2.hist_index, 'history disabled records nothing');
 }
 
+console.log('double execution (two managers, one page)');
+{
+  const r = run('peer.html', 'https://iknowwhatyoudownload.com/en/peer/?ip=192.99.169.117');
+  r.w.eval(SCRIPT);
+  ok(r.d.querySelectorAll('.ikx-toolbar').length === 1, 'single toolbar after second run');
+  ok(r.d.querySelectorAll('.ikx-tools').length === 7, 'no duplicated row tools');
+  ok(r.d.querySelectorAll('#ikx-host').length === 1, 'single panel host');
+}
+
 console.log('title cleaning (via row tools)');
 {
   const r = run('peer.html', 'https://iknowwhatyoudownload.com/en/peer/?ip=192.99.169.117');

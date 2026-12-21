@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iKnow+ for I Know What You Download
 // @namespace    https://github.com/LinuxKernel44/iknow-userscript
-// @version      1.1.0
+// @version      1.1.1
 // @description  Quality-of-life add-on for iknowwhatyoudownload.com: sortable and filterable tables, CSV/JSON/clipboard export, local lookup history with "new since last visit" highlighting, quick search links, and ad cleanup. Works on desktop and mobile (Violentmonkey, Tampermonkey, Greasemonkey).
 // @author       LinuxKernel44
 // @license      MIT
@@ -27,8 +27,13 @@
   /* ======================================================================
    * Constants and settings
    * ==================================================================== */
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const LOG = '[iKnow+]';
+
+  // Several userscript managers (or two copies of this script) can run on the same page and share the DOM: run only once.
+  if (document.documentElement.hasAttribute('data-ikx-loaded')) return;
+  document.documentElement.setAttribute('data-ikx-loaded', VERSION);
+
   const SESSION_GAP_MS = 30 * 60 * 1000;
 
   const DEFAULTS = {
@@ -232,12 +237,12 @@
     th.ikx-sortable[data-ikx-sort="desc"]::after{content:" \\25BC";font-size:9px}
     tr.ikx-new>td{background:#fff8dc!important}
     .ikx-badge{display:inline-block;margin-right:6px;padding:1px 5px;border-radius:3px;background:#f0ad4e;color:#fff;font-size:10px;font-weight:700;vertical-align:middle}
-    .ikx-tools{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:8px;vertical-align:middle}
-    .ikx-block-tools{display:flex;margin:6px 0}
-    .ikx-btn{display:inline-block;padding:1px 7px;border:1px solid #bbb;border-radius:3px;background:#fff;color:#333!important;font-size:11px;line-height:18px;text-decoration:none!important;cursor:pointer;white-space:nowrap}
+    .ikx-tools{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 2px;max-width:100%}
+    .ikx-btn{display:inline-block;padding:0 7px;border:1px solid #bbb;border-radius:3px;background:#fff;color:#333!important;font-size:11px;line-height:18px;text-decoration:none!important;cursor:pointer;white-space:nowrap}
     .ikx-btn:hover{background:#eee}
     .ikx-btn[aria-busy="true"]{opacity:.5;pointer-events:none}
-    @media (pointer:coarse){.ikx-btn{min-height:32px;line-height:28px;padding:1px 10px;font-size:12px}}
+    @media (pointer:coarse){.ikx-btn{line-height:24px;padding:0 9px;font-size:11px}}
+    .name-column a,.torrent_files a{overflow-wrap:anywhere}
     .ikx-noads .ikx-ad-empty,.ikx-noads .adsbygoogle,.ikx-noads ins.adsbygoogle,.ikx-noads [id^="google_ads"],
     .ikx-noads iframe[src*="doubleclick"],.ikx-noads iframe[src*="googlesyndication"],.ikx-noads iframe[src*="adservice"],
     .ikx-noads iframe[id^="twitter-widget"],.ikx-noads iframe[title^="Twitter"],.ikx-noads .twitter-follow-button,
